@@ -9,7 +9,9 @@
 // Everything here is parsed from that text. We never invent a denominator.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { USAGE_REFRESH_MS } from './config.js';
 import { markOwnSession } from './own-sessions.js';
@@ -146,6 +148,29 @@ export function parseUsage(text, now = Date.now()) {
 
 function hhmm(ts) {
   return new Date(ts).toTimeString().slice(0, 5);
+}
+
+// Some accounts (seen on Enterprise) have no session or week windows, so /usage
+// prints no limit lines at all. They can still have monthly extra-usage spend,
+// which Claude Code caches in its config file. Accounts that do have windows get
+// nothing from here: a poll of theirs that prints no limits keeps the old bars.
+export function spendLimit(config) {
+  const cached = config && config.cachedUsageUtilization;
+  const usage = cached && cached.utilization;
+  if (!usage || usage.five_hour || usage.seven_day) return null;
+  const spend = usage.spend;
+  if (!spend || !spend.enabled || typeof spend.percent !== 'number') return null;
+  return {
+    key: 'spend',
+    label: 'MONTH · SPEND',
+    used: spend.percent / 100,
+    detail: 'as of ' + hhmm(cached.fetchedAtMs),
+  };
+}
+
+function readClaudeConfig() {
+  const dir = process.env.CLAUDE_CONFIG_DIR || os.homedir();
+  try { return JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')); } catch { return null; }
 }
 
 // The device renders a fixed subset of a reading: every limit bar, the first
@@ -331,6 +356,8 @@ export function createUsage({ emit }) {
       } else {
         const parsed = parseUsage(out.text);
         if (parsed) {
+          const spend = !parsed.limits.length && spendLimit(readClaudeConfig());
+          if (spend) Object.assign(parsed, { limits: [spend], limitsTs: parsed.updatedTs });
           latest = reconcileUsage(latest, parsed);
           // Nothing to carry and nothing read: say which of the two it is,
           // rather than leaving the screen on "READING USAGE…" forever.
