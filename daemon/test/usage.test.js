@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseUsage, describeFailure, reconcileUsage, slimUsage } from '../src/usage.js';
+import { parseUsage, describeFailure, reconcileUsage, slimUsage, spendLimit } from '../src/usage.js';
 
 // Verbatim shape of `claude -p "/usage"` output.
 const SAMPLE = `You are currently using your subscription to power your Claude Code usage
@@ -327,4 +327,24 @@ test('slimUsage tolerates the not-read-yet and windowless shapes', () => {
   const slim = slimUsage({ limits: [], error: 'usage not read yet' });
   assert.deepEqual(slim.windows, []);
   assert.equal(slim.error, 'usage not read yet');
+});
+
+test('spendLimit turns the cached monthly spend into a bar', () => {
+  const config = (spend) => ({ cachedUsageUtilization: { fetchedAtMs: 0, utilization: { five_hour: null, spend } } });
+  const bar = spendLimit(config({ percent: 50, enabled: true }));
+  assert.equal(bar.label, 'MONTH · SPEND');
+  assert.equal(bar.used, 0.5);
+  assert.match(bar.detail, /^as of \d\d:\d\d$/);
+  assert.equal(spendLimit(config({ percent: 50, enabled: false })), null);
+  assert.equal(spendLimit(config(null)), null);
+  assert.equal(spendLimit(null), null);
+});
+
+test('spendLimit stays out of the way on accounts that have session or week windows', () => {
+  // One poll that prints no limits must not swap their bars for a spend bar.
+  const spend = { percent: 50, enabled: true };
+  for (const windows of [{ five_hour: { utilization: 10 } }, { seven_day: { utilization: 10 } }]) {
+    const utilization = { ...windows, spend };
+    assert.equal(spendLimit({ cachedUsageUtilization: { fetchedAtMs: 0, utilization } }), null);
+  }
 });
