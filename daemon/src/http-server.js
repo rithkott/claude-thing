@@ -25,10 +25,26 @@ function readBody(req) {
   });
 }
 
+// Browsers attach Origin to every websocket and cross-site POST; the relays,
+// Claude Code's hooks and curl attach none. Without this check any web page
+// could connect and answer permission prompts.
+function isLocalOrigin({ headers: { origin } }) {
+  if (origin === undefined) return true;
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function createHttpServer({ hub, store, permissionBridge, sources }) {
   const server = http.createServer(async (req, res) => {
     const url = (req.url || '/').split('?')[0];
     if (req.method === 'POST') log('IN', `${req.method} ${req.url}`);
+    if (req.method === 'POST' && !isLocalOrigin(req)) {
+      res.writeHead(403);
+      return res.end();
+    }
 
     // Hook ingestion: PermissionRequest is held; everything else is
     // acknowledged immediately and forwarded to session sources.
@@ -101,7 +117,7 @@ export function createHttpServer({ hub, store, permissionBridge, sources }) {
   });
 
   server.on('upgrade', (req, socket, head) => {
-    if ((req.url || '').split('?')[0] === '/ws') {
+    if ((req.url || '').split('?')[0] === '/ws' && isLocalOrigin(req)) {
       hub.wss.handleUpgrade(req, socket, head, (ws) => {
         hub.wss.emit('connection', ws, req);
       });
