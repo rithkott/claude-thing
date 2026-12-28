@@ -58,6 +58,21 @@ test('clock renders daemon-local time from the snapshot offset, UTC-clock proof'
   resetClock();
 });
 
+test('clock follows the device 24-Hour Time setting, 12h while it is off', () => {
+  const t = new Date(2026, 6, 31, 0, 5);
+  const stored = {};
+  globalThis.window = { localStorage: { getItem: (k) => stored[k] ?? null } };
+  try {
+    assert.equal(fmtClock(t), '12:05 AM');             // never set
+    stored.use24HourTime = 'true';
+    assert.equal(fmtClock(t), '00:05');
+    stored.use24HourTime = 'false';
+    assert.equal(fmtClock(t), '12:05 AM');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 // The device has no RTC battery and never sees NTP, so its epoch is junk. Every
 // timestamp it renders against — createdTs, startedTs — came from the Mac, so
 // without this correction the wall clock is wrong and every duration with it.
