@@ -39,6 +39,16 @@ export function now() {
   return Date.now() + skewMs;
 }
 
+// The music UI's "24-Hour Time" toggle. Same origin, so same storage; it is off,
+// meaning 12h, until the user turns it on.
+function use24Hour() {
+  try {
+    return window.localStorage.getItem('use24HourTime') === 'true';
+  } catch (e) {
+    return false;
+  }
+}
+
 export function fmtClock(d) {
   d = d || new Date(now());
   var h, m;
@@ -50,9 +60,9 @@ export function fmtClock(d) {
     h = shifted.getUTCHours();
     m = shifted.getUTCMinutes();
   }
-  var ap = h >= 12 ? 'PM' : 'AM';
-  h = h % 12 || 12;
-  return h + ':' + (m < 10 ? '0' : '') + m + ' ' + ap;
+  var mm = (m < 10 ? '0' : '') + m;
+  if (use24Hour()) return (h < 10 ? '0' : '') + h + ':' + mm;
+  return (h % 12 || 12) + ':' + mm + ' ' + (h >= 12 ? 'PM' : 'AM');
 }
 
 // Tests only: forget both corrections.
