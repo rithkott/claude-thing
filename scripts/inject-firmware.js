@@ -208,6 +208,23 @@ function ownerOf(debugfs, image, dir) {
   return { uid: 0, gid: 0 };
 }
 
+// debugfs has no recursive delete, and `write` will not overwrite: a tree left
+// over from an earlier injection has to go entry by entry, children first.
+function removeTree(debugfs, image, dir) {
+  const listing = execFileSync(debugfs, ['-R', `ls -p ${dir}`, image], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const lines = [];
+  for (const row of listing.split('\n')) {
+    const [, inode, mode, , , name] = row.split('/');
+    if (!name || inode === '0' || name === '.' || name === '..') continue;
+    const full = `${dir}/${name}`;
+    if (mode.startsWith('04')) lines.push(...removeTree(debugfs, image, full), `rmdir ${full}`);
+    else lines.push(`rm ${full}`);
+  }
+  return lines;
+}
+
 function injectUi(debugfs, image, uiDir, files, label) {
   const payload = files.reduce((n, f) => n + fs.statSync(path.join(DEVICE_APP_DIST, f)).size, 0);
   const free = freeBytes(debugfs, image);
@@ -227,7 +244,7 @@ function injectUi(debugfs, image, uiDir, files, label) {
     for (let i = 1; i < parts.length; i++) dirs.add(`claude/${parts.slice(0, i).join('/')}`);
   }
 
-  const script = [`rm ${uiDir}/claude`];   // no-op when absent
+  const script = removeTree(debugfs, image, `${uiDir}/claude`);   // empty when absent
   const sortedDirs = [...dirs].sort();
   for (const d of sortedDirs) script.push(`mkdir ${uiDir}/${d}`);
   for (const f of files) script.push(`write ${path.join(DEVICE_APP_DIST, f)} ${uiDir}/claude/${f}`);
@@ -263,6 +280,14 @@ function injectUi(debugfs, image, uiDir, files, label) {
 
   debugfsScript(debugfs, image, script);
   fs.unlinkSync(tmpIndex);
+
+  // debugfs exits 0 when a command in its script fails, so read the result back
+  const written = execFileSync(debugfs, ['-R', `cat ${uiDir}/claude/index.html`, image], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (!written.equals(fs.readFileSync(path.join(DEVICE_APP_DIST, 'index.html')))) {
+    throw new Error(`${label}: injection did not take, claude/index.html differs from device-app/dist`);
+  }
 }
 
 // --- main ---
